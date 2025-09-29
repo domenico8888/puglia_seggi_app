@@ -196,6 +196,7 @@ def ulteriore_riparto_QR(dati, quoziente, liste_partiti, seggi_da_ripartire, gra
 
         # --- Calcolo offset dagli assegnati precedenti ---
         if storico is not None:
+            storico = storico[storico["N.ro Iterazione Assegnazione"]!=1]
             assegnati_lista = storico.loc[storico["Lista"] == lista, "Seggi Assegnati"].sum()
         else:
             assegnati_lista = 0
