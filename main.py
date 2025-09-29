@@ -153,21 +153,22 @@ def riparto_seggi_QER(dati: pd.DataFrame, seggi_residui: int):
 
     return distribuzione_df
 
-def ulteriore_riparto_QR(dati, quoziente, liste_partiti, seggi_da_ripartire, graduatoria, storico=None):
+def ulteriore_riparto_QR(
+    dati, quoziente, liste_partiti, seggi_da_ripartire, graduatoria, storico=None
+):
     """
     storico: DataFrame o dict con le assegnazioni già fatte, deve avere almeno
-             colonne ["Lista", "Candidato", "Seggi Assegnati"]
+             colonne ["Lista", "Candidato","Circoscrizione","Seggi Assegnati"]
              Se None, si parte da zero.
     """
 
-    # --- 1. Riparto tra Liste ---
+    # --- 1. Calcolo seggi per lista ---
     dati = dati[dati["Lista"].isin(liste_partiti)].copy()
     dati = dati.groupby("Lista").agg({"N.ro Voti": "sum"}).reset_index()
     dati["Voti Validi diviso QR"] = dati["N.ro Voti"] / quoziente
     dati["Seggi"] = dati["Voti Validi diviso QR"].astype(int)
     dati["Resti"] = dati["N.ro Voti"] - (dati["Seggi"] * quoziente)
 
-    # --- 1a. Assegna seggi residui con tie-break e ciclo ---
     seggi_residui = seggi_da_ripartire - dati["Seggi"].sum()
     if seggi_residui > 0:
         dati = dati.sort_values(by=["Resti", "N.ro Voti"], ascending=[False, False]).reset_index(drop=True)
@@ -178,47 +179,74 @@ def ulteriore_riparto_QR(dati, quoziente, liste_partiti, seggi_da_ripartire, gra
             idx = (idx + 1) % len(dati)
         dati = dati.sort_values(by="Lista").reset_index(drop=True)
 
-    # --- 2. Riparto alle Circoscrizioni con ciclo ---
     assegnazioni = []
 
+    # --- 2. Assegno candidati ---
     for _, row in dati.iterrows():
         lista = row["Lista"]
-        seggi_lista = row["Seggi"]
-        graduatoria_lista = graduatoria[graduatoria["Lista"] == lista].copy()
-        graduatoria_lista = graduatoria_lista.sort_values(
-            by=["Graduatoria", "Perc residui su QEC"],
-            ascending=[True, False]
-        ).reset_index(drop=True)
-
-        n_candidati = len(graduatoria_lista)
-        if n_candidati == 0:
+        seggi_lista = int(row["Seggi"])
+        graduatoria_lista = graduatoria[graduatoria["Lista"] == lista].copy().reset_index(drop=True)
+        if seggi_lista == 0 or graduatoria_lista.empty:
             continue
 
-        # --- Calcolo offset dagli assegnati precedenti ---
-        if storico is not None:
-            storico = storico[storico["N.ro Iterazione Assegnazione"]!=1]
-            assegnati_lista = storico.loc[storico["Lista"] == lista, "Seggi Assegnati"].sum()
+        if storico is not None and not storico.empty:
+            storico_lista = storico[storico["Lista"] == lista].copy()
+            seggi_per_circ_storico = storico_lista.groupby("Circoscrizione")["Seggi Assegnati"].sum().to_dict()
         else:
-            assegnati_lista = 0
+            seggi_per_circ_storico = {}
 
-        offset = assegnati_lista % n_candidati
+        # mappa posizioni dei candidati per circ
+        positions = {}
+        for i, circ in enumerate(graduatoria_lista["Circoscrizione"]):
+            positions.setdefault(circ, []).append(i)
 
-        # --- Ciclo con offset e wrap-around ---
-        cicli_idx = [(offset + i) % n_candidati for i in range(seggi_lista)]
-        for idx in cicli_idx:
-            candidato_copy = graduatoria_lista.loc[idx].copy()
-            candidato_copy["Seggi Assegnati"] = 1
-            assegnazioni.append(candidato_copy)
+        # puntatori: offset per ogni circ
+        pointers = {}
+        for circ, pos_list in positions.items():
+            already = int(seggi_per_circ_storico.get(circ, 0))
+            pointers[circ] = already % len(pos_list)
+
+        remaining = seggi_lista
+
+        # --- Fase 1: 1 seggio per ogni circ senza seggi ---
+        circ_senza = [c for c in positions.keys() if seggi_per_circ_storico.get(c, 0) == 0]
+        for circ in graduatoria_lista["Circoscrizione"]:
+            if remaining <= 0:
+                break
+            if circ in circ_senza:
+                idx_local = positions[circ][pointers[circ] % len(positions[circ])]
+                cand = graduatoria_lista.loc[idx_local].copy()
+                cand["Seggi Assegnati"] = 1
+                assegnazioni.append(cand)
+                pointers[circ] = (pointers[circ] + 1) % len(positions[circ])
+                seggi_per_circ_storico[circ] = seggi_per_circ_storico.get(circ, 0) + 1
+                circ_senza.remove(circ)
+                remaining -= 1
+
+        # --- Fase 2: round-robin sulle circ ---
+        circ_list = list(positions.keys())
+        circ_idx = 0
+        while remaining > 0:
+            circ = circ_list[circ_idx % len(circ_list)]
+            idx_local = positions[circ][pointers[circ] % len(positions[circ])]
+            cand = graduatoria_lista.loc[idx_local].copy()
+            cand["Seggi Assegnati"] = 1
+            assegnazioni.append(cand)
+            pointers[circ] = (pointers[circ] + 1) % len(positions[circ])
+            seggi_per_circ_storico[circ] = seggi_per_circ_storico.get(circ, 0) + 1
+            remaining -= 1
+            circ_idx += 1
 
     assegnazioni = pd.DataFrame(assegnazioni)
 
-    # --- 3. Riepilogo seggi per circoscrizione ---
-    riepilogo_circoscrizioni = (
-        assegnazioni.groupby(["Lista", "Circoscrizione","Graduatoria"])
-        .agg({"Seggi Assegnati": "sum"})
-        .reset_index()
-        .rename(columns={"Seggi Assegnati": "Seggi Assegnati"})
-    )
+    if assegnazioni.empty:
+        riepilogo_circoscrizioni = pd.DataFrame(columns=["Lista", "Circoscrizione", "Graduatoria", "Seggi Assegnati"])
+    else:
+        riepilogo_circoscrizioni = (
+            assegnazioni.groupby(["Lista", "Circoscrizione", "Graduatoria"])
+            .agg({"Seggi Assegnati": "sum"})
+            .reset_index()
+        )
 
     return dati, assegnazioni, riepilogo_circoscrizioni
 
@@ -563,7 +591,14 @@ if __name__ == '__main__':
 
     #adesso prendo tutte le liste in cui stanno i vincitori
     liste_opposizione = list(set(circoscrizioni[circoscrizioni["Presidente"].isin(vincitori)]["Lista"]))
-    voti = circoscrizioni[circoscrizioni["Presidente"].isin(vincitori)]["N.ro Voti"].sum()
+
+    ####### modifica delle 21.06 del 29/9/25 ########################################
+    liste_opposizione = [elemento for elemento in liste_opposizione if elemento in liste_ammesse_al_riparto]
+    voti = circoscrizioni[circoscrizioni["Lista"].isin(liste_opposizione)]["N.ro Voti"].sum()
+    # voti = circoscrizioni[circoscrizioni["Presidente"].isin(vincitori)]["N.ro Voti"].sum()
+    ##################################################################
+
+
     quoziente = (voti / seggi_finali_da_assegnare).astype(int)
     riparto_seggi_opposizione = riparto_opposizione(circoscrizioni[circoscrizioni["Lista"].isin(liste_opposizione)],
                                                     quoziente,
