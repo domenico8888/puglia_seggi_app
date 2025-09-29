@@ -636,3 +636,4 @@ if __name__ == '__main__':
     new_df = pd.DataFrame([new_row])
     memoria_storica_assegnazioni = pd.concat([memoria_storica_assegnazioni, new_df], ignore_index=True)
     memoria_storica_assegnazioni.to_excel("result.xlsx")
+    print('ciao')
