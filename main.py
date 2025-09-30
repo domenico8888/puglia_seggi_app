@@ -592,12 +592,7 @@ if __name__ == '__main__':
     #adesso prendo tutte le liste in cui stanno i vincitori
     liste_opposizione = list(set(circoscrizioni[circoscrizioni["Presidente"].isin(vincitori)]["Lista"]))
 
-    ####### modifica delle 21.06 del 29/9/25 ########################################
-    liste_opposizione = [elemento for elemento in liste_opposizione if elemento in liste_ammesse_al_riparto]
-    voti = circoscrizioni[circoscrizioni["Lista"].isin(liste_opposizione)]["N.ro Voti"].sum()
-    # voti = circoscrizioni[circoscrizioni["Presidente"].isin(vincitori)]["N.ro Voti"].sum()
-    ##################################################################
-
+    voti = circoscrizioni[circoscrizioni["Presidente"].isin(vincitori)]["N.ro Voti"].sum()
 
     quoziente = (voti / seggi_finali_da_assegnare).astype(int)
     riparto_seggi_opposizione = riparto_opposizione(circoscrizioni[circoscrizioni["Lista"].isin(liste_opposizione)],
@@ -610,6 +605,7 @@ if __name__ == '__main__':
         liste_opposizione = list(set(circoscrizioni[circoscrizioni["Presidente"] == elemento]["Lista"]))
         voti = circoscrizioni[circoscrizioni["Lista"].isin(liste_opposizione)]["N.ro Voti"].sum()
         liste_opposizione = list(set(liste_opposizione) & set(liste_ammesse_al_riparto))
+        # per il 2015 il numero di voti considera solo le liste ammesse al riparto. per il 2020 invece il numero di voti considera tutte le liste anche quelle non ammesse al riparto
 
         counter = 0
         seggi_da_ripartire_2 = riparto_seggi_opposizione[riparto_seggi_opposizione["Coalizione"].str.contains(elemento, case=False, na=False)].iloc[0]["N.ro Seggi da ripartire"]
